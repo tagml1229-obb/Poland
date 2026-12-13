@@ -7,6 +7,18 @@
   const NAT = { uk: '영국', us: '미국', de: '독일' };
   const SOLO_KEY = 'poland_solo_v1';
   const ROOM_KEY = 'poland_room_v1';
+  const SOLO_ONLY = !!window.POLAND_SOLO_ONLY || location.protocol === 'file:';
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 저장 불가 환경 */ } },
+  };
+  let armed = null; // 두 번 눌러 확인
+  function confirmTwice(key, msg) {
+    if (armed === key) { armed = null; return true; }
+    armed = key; toast(msg + ' 한 번 더 누르면 실행됩니다.');
+    setTimeout(() => { if (armed === key) armed = null; }, 3000);
+    return false;
+  }
 
   let mode = null; // 'solo' | 'online'
   let view = null;
@@ -30,13 +42,13 @@
   function startSolo(resume) {
     mode = 'solo';
     soloState = null;
-    if (resume) { try { soloState = JSON.parse(localStorage.getItem(SOLO_KEY)); } catch (e) { soloState = null; } }
+    if (resume) { try { soloState = JSON.parse(store.get(SOLO_KEY)); } catch (e) { soloState = null; } }
     if (!soloState) soloState = E.createGame((Math.random() * 2 ** 31) >>> 0);
     ui = freshUI(); lastKey = ''; hideModal = false;
     refreshSolo();
   }
   function refreshSolo() {
-    localStorage.setItem(SOLO_KEY, JSON.stringify(soloState));
+    store.set(SOLO_KEY, JSON.stringify(soloState));
     setView(E.view(soloState, 'both'));
   }
 
@@ -50,7 +62,7 @@
       if (m.t === 'joined') {
         mode = 'online';
         online.code = m.code; online.role = m.role;
-        localStorage.setItem(ROOM_KEY, JSON.stringify({ code: m.code, token: m.token, role: m.role }));
+        store.set(ROOM_KEY, JSON.stringify({ code: m.code, token: m.token, role: m.role }));
         if (location.hash !== '#' + m.code) history.replaceState(null, '', '#' + m.code);
       } else if (m.t === 'state') {
         online.presence = m.presence; online.role = m.role; online.code = m.code;
@@ -73,7 +85,7 @@
       }
     };
   }
-  function savedRoom() { try { return JSON.parse(localStorage.getItem(ROOM_KEY)); } catch (e) { return null; } }
+  function savedRoom() { try { return JSON.parse(store.get(ROOM_KEY)); } catch (e) { return null; } }
   function leave() {
     wsWanted = false;
     if (ws) { try { ws.close(); } catch (e) { /* noop */ } }
@@ -111,9 +123,9 @@
 
   // ───────────── 로비 ─────────────
   function renderLobby() {
-    const hasSolo = !!localStorage.getItem(SOLO_KEY);
+    const hasSolo = !!store.get(SOLO_KEY);
     const saved = savedRoom();
-    const canOnline = location.protocol !== 'file:';
+    const canOnline = !SOLO_ONLY;
     const hashCode = (location.hash || '').replace('#', '').toUpperCase();
     app.innerHTML = `
     <div class="lobby">
@@ -135,7 +147,8 @@
             ${hasSolo ? '<button data-a="solo-resume">이어하기</button>' : ''}
           </div>
         </div>
-        <div class="mode">
+        ${canOnline ? '' : `<div class="mode"><h3>멀티플레이</h3><p>이 페이지는 혼자 테스트 전용입니다. 두 사람이 함께 하려면 서버(Render)에 배포한 주소로 접속하세요.</p></div>`}
+        ${!canOnline ? '' : `<div class="mode">
           <h3>방 만들기</h3>
           <p>내 역할을 고르고 방을 만든 뒤, 방 코드나 초대 링크를 상대에게 보내세요.</p>
           <div class="row">
@@ -150,8 +163,8 @@
             <input type="text" id="code" maxlength="5" placeholder="코드" value="${esc(hashCode)}">
             <button class="primary" data-a="join" ${canOnline ? '' : 'disabled'}>참가</button>
           </div>
-          ${saved && canOnline ? `<div class="row"><button class="ghost" data-a="rejoin">이전 방 ${esc(saved.code)} (${NAT[saved.role] || ''}) 재접속</button></div>` : ''}
-        </div>
+          ${saved ? `<div class="row"><button class="ghost" data-a="rejoin">이전 방 ${esc(saved.code)} (${NAT[saved.role] || ''}) 재접속</button></div>` : ''}
+        </div>`}
       </div>
       ${rulesHTML()}
     </div>`;
@@ -567,10 +580,10 @@
         return;
       }
       case 'solo-restart':
-        if (v.phase !== 'gameOver' && !confirm('진행 중인 게임을 버리고 새로 시작할까요?')) return;
+        if (v.phase !== 'gameOver' && !confirmTwice('restart', '진행 중인 게임을 버리고 새로 시작합니다.')) return;
         startSolo(false); return;
       case 'restart':
-        if (v.phase !== 'gameOver' && !confirm('진행 중인 게임을 버리고 새로 시작할까요?')) return;
+        if (v.phase !== 'gameOver' && !confirmTwice('restart', '진행 중인 게임을 버리고 새로 시작합니다.')) return;
         ws && ws.send(JSON.stringify({ t: 'restart' })); return;
       case 'toggle': {
         const r = b.dataset.r, id = b.dataset.id, s = ui.sel[r];
@@ -602,7 +615,7 @@
   // ───────────── 시작 ─────────────
   renderLobby();
   const hash = (location.hash || '').replace('#', '').toUpperCase();
-  if (hash && location.protocol !== 'file:') {
+  if (hash && !SOLO_ONLY) {
     const s = savedRoom();
     if (s && s.code === hash) connect({ t: 'join', code: s.code, token: s.token });
   }
